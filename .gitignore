@@ -1,0 +1,96 @@
+# =============================================================================
+# NEXUS Multi-AI Agent Platform — .gitignore
+# =============================================================================
+
+# ---- Dependencies ----
+node_modules/
+vendor/
+
+# ---- Rust ----
+target/
+**/*.rs.bk
+Cargo.lock
+
+# ---- Go ----
+swarms/bin/
+*.exe
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+*.egg
+dist/
+build/
+.eggs/
+*.whl
+.venv/
+venv/
+env/
+
+# ---- Next.js ----
+frontend/.next/
+frontend/out/
+frontend/.vercel
+frontend/node_modules/
+
+# ---- Database ----
+*.db
+*.db-journal
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# ---- Environment ----
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# ---- Secrets ----
+*.pem
+*.key
+*.crt
+jwt.key
+ca.pem
+service.pem
+service.key
+
+# ---- Docker ----
+docker-compose.override.yml
+
+# ---- IDE ----
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# ---- Logs ----
+*.log
+logs/
+
+# ---- Build artifacts ----
+*.tar.gz
+*.zip
+
+# ---- OS ----
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Desktop.ini
+
+# ---- Temporary files ----
+tmp/
+temp/
+*.tmp
+
+# ---- Nexus specific ----
+/tmp/nexus/
+/data/nexus/

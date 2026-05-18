@@ -1,0 +1,165 @@
+# =============================================================================
+# NEXUS Multi-AI Agent Platform — Docker Compose
+# =============================================================================
+# Orchestrates all 4 services: Core, Swarms, AI, Frontend
+#
+# Usage:
+#   docker compose up -d          # Start all services
+#   docker compose logs -f core   # Follow core logs
+#   docker compose down           # Stop all services
+#   docker compose build --no-cache  # Rebuild all images
+# =============================================================================
+
+version: "3.9"
+
+services:
+  # -----------------------------------------------------------------------
+  # Rust Core — Central orchestration service
+  # HTTP API (7000), WebSocket (8081), IPC socket
+  # -----------------------------------------------------------------------
+  nexus-core:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.core
+    container_name: nexus-core
+    restart: unless-stopped
+    ports:
+      - "7000:7000"   # HTTP API
+      - "8081:8081"   # WebSocket
+    volumes:
+      - nexus-data:/data/nexus
+      - nexus-sockets:/tmp/nexus
+    environment:
+      - RUST_LOG=nexus_core=info,tower_http=info
+      - NEXUS_TRANSPORT=tcp
+      - NEXUS_CORE_PORT=7000
+      - NEXUS_DB_PATH=/data/nexus/core.db
+      - NEXUS_SOCKET_DIR=/tmp/nexus
+      - NEXUS_JWT_SECRET_PATH=/data/nexus/jwt.key
+      - NEXUS_CORS_ORIGINS=http://localhost:3000,http://localhost:7003
+      - VAULT_ENCRYPTION_KEY=${VAULT_ENCRYPTION_KEY:-default-dev-key-change-in-production}
+    networks:
+      - nexus-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:7000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # -----------------------------------------------------------------------
+  # Go Swarms — Concurrent agent cluster service
+  # TCP (7001), connects to Core via TCP
+  # -----------------------------------------------------------------------
+  nexus-swarms:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.swarms
+    container_name: nexus-swarms
+    restart: unless-stopped
+    ports:
+      - "7001:7001"
+    depends_on:
+      nexus-core:
+        condition: service_healthy
+    volumes:
+      - nexus-sockets:/tmp/nexus
+    environment:
+      - NEXUS_TRANSPORT=tcp
+      - NEXUS_CORE_HOST=nexus-core
+      - NEXUS_CORE_PORT=7000
+      - NEXUS_SWARM_PORT=7001
+    networks:
+      - nexus-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:7001/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # -----------------------------------------------------------------------
+  # Python AI — LLM inference and skill execution service
+  # TCP (7002), connects to Core via TCP
+  # -----------------------------------------------------------------------
+  nexus-ai:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.ai
+    container_name: nexus-ai
+    restart: unless-stopped
+    ports:
+      - "7002:7002"
+    depends_on:
+      nexus-core:
+        condition: service_healthy
+    volumes:
+      - nexus-sockets:/tmp/nexus
+      - nexus-models:/data/nexus/models
+    environment:
+      - NEXUS_TRANSPORT=tcp
+      - NEXUS_CORE_HOST=nexus-core
+      - NEXUS_CORE_PORT=7000
+      - NEXUS_PYTHON_PORT=7002
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - GOOGLE_AI_API_KEY=${GOOGLE_AI_API_KEY:-}
+      - GROQ_API_KEY=${GROQ_API_KEY:-}
+    networks:
+      - nexus-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:7002/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  # -----------------------------------------------------------------------
+  # Next.js Frontend — Web UI
+  # HTTP (3000), connects to Core via API/WebSocket
+  # -----------------------------------------------------------------------
+  nexus-frontend:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.frontend
+      args:
+        NEXT_PUBLIC_API_URL: http://nexus-core:7000
+        NEXT_PUBLIC_WS_URL: ws://nexus-core:8081
+    container_name: nexus-frontend
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    depends_on:
+      nexus-core:
+        condition: service_healthy
+    environment:
+      - NEXT_PUBLIC_API_URL=http://nexus-core:7000
+      - NEXT_PUBLIC_WS_URL=ws://nexus-core:8081
+      - PORT=3000
+    networks:
+      - nexus-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+# =============================================================================
+# Networks
+# =============================================================================
+networks:
+  nexus-network:
+    driver: bridge
+    name: nexus-network
+
+# =============================================================================
+# Volumes
+# =============================================================================
+volumes:
+  nexus-data:
+    name: nexus-data
+  nexus-sockets:
+    name: nexus-sockets
+  nexus-models:
+    name: nexus-models

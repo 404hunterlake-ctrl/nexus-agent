@@ -1,0 +1,53 @@
+# =============================================================================
+# NEXUS Swarms — Go Service Dockerfile
+# =============================================================================
+# Multi-stage build for the Go swarms service (concurrent agent clusters)
+
+# ---- Build Stage ----
+FROM golang:1.22-bookworm AS builder
+
+WORKDIR /app
+
+# Copy go mod files for dependency caching
+COPY swarms/go.mod swarms/go.sum ./
+
+RUN go mod download
+
+# Copy source code
+COPY swarms/ ./
+COPY shared/ ./shared/
+
+# Build the binary
+RUN CGO_ENABLED=0 GOOS=linux go build -o /app/nexus-swarms ./cmd/main.go
+
+# ---- Runtime Stage ----
+FROM debian:bookworm-slim
+
+WORKDIR /app
+
+# Install runtime dependencies
+RUN apt-get update && apt-get install -y \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copy binary from builder
+COPY --from=builder /app/nexus-swarms /app/nexus-swarms
+
+# Copy shared protocol types
+COPY shared/ /app/shared/
+
+# Create socket directory
+RUN mkdir -p /tmp/nexus
+
+# Environment defaults
+ENV NEXUS_TRANSPORT=tcp
+ENV NEXUS_CORE_HOST=nexus-core
+ENV NEXUS_CORE_PORT=7000
+ENV NEXUS_SWARM_PORT=7001
+
+EXPOSE 7001
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD curl -f http://localhost:7001/health || exit 1
+
+CMD ["/app/nexus-swarms"]

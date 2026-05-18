@@ -1,0 +1,36 @@
+[package]
+name = "nexus-core"
+version = "0.1.0"
+edition = "2021"
+description = "NEXUS Core — Central nervous system for the multi-AI agent platform"
+
+[dependencies]
+axum = { version = "0.7", features = ["ws", "macros"] }
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sqlx = { version = "0.7", features = ["sqlite", "runtime-tokio"] }
+aes-gcm = "0.10"
+jsonwebtoken = "9"
+tower-http = { version = "0.5", features = ["cors", "trace"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4"] }
+chrono = { version = "0.4", features = ["serde"] }
+cron = "0.12"
+reqwest = { version = "0.12", features = ["json"] }
+tower = "0.4"
+futures = "0.3"
+regex = "1"
+base64 = "0.22"
+hex = "0.4"
+dashmap = "5"
+parking_lot = "0.12"
+thiserror = "1"
+async-trait = "0.1"
+rand = "0.8"
+
+[profile.release]
+opt-level = 3
+lto = true
+strip = true
