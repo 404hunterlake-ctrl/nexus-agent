@@ -45,6 +45,9 @@ pub struct AppState {
     pub jwt_secret: String,
     pub jwt_issuer: String,
     pub jwt_expiration_secs: u64,
+    /// Admin credentials for authentication (from NEXUS_ADMIN_USERNAME / NEXUS_ADMIN_PASSWORD)
+    pub admin_username: String,
+    pub admin_password_hash: String,
 }
 
 /// Build the complete API router.
@@ -162,14 +165,25 @@ struct LoginRequest {
 
 async fn login(
     State(state): State<AppState>,
-    Json(_req): Json<LoginRequest>,
+    Json(req): Json<LoginRequest>,
 ) -> impl IntoResponse {
-    // Simplified auth — in production, verify against stored credentials
+    // Verify credentials against configured admin credentials
+    if req.username != state.admin_username
+        || !verify_password(&req.password, &state.admin_password_hash)
+    {
+        tracing::warn!(username = %req.username, "Failed login attempt — invalid credentials");
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({"error": "Invalid username or password"})),
+        )
+            .into_response();
+    }
+
     let token = crate::router::middleware::generate_token(
         &state.jwt_secret,
         &state.jwt_issuer,
-        "user",
-        "standard",
+        &req.username,
+        "admin",
         state.jwt_expiration_secs,
     );
 
@@ -178,8 +192,13 @@ async fn login(
             "token": t,
             "token_type": "Bearer",
             "expires_in": state.jwt_expiration_secs,
-        })).into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"error": e}))).into_response(),
+        }))
+        .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({"error": e})),
+        )
+            .into_response(),
     }
 }
 
@@ -191,25 +210,20 @@ struct RegisterRequest {
 }
 
 async fn register(
-    State(state): State<AppState>,
+    State(_state): State<AppState>,
     Json(_req): Json<RegisterRequest>,
 ) -> impl IntoResponse {
-    let token = crate::router::middleware::generate_token(
-        &state.jwt_secret,
-        &state.jwt_issuer,
-        "user",
-        "standard",
-        state.jwt_expiration_secs,
-    );
-
-    match token {
-        Ok(t) => Json(serde_json::json!({
-            "token": t,
-            "token_type": "Bearer",
-            "expires_in": state.jwt_expiration_secs,
-        })).into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"error": e}))).into_response(),
-    }
+    // Registration is disabled by default. Admin credentials are configured
+    // via NEXUS_ADMIN_USERNAME and NEXUS_ADMIN_PASSWORD environment variables.
+    // To enable registration in the future, implement a users table with
+    // Argon2 password hashing and an admin-only invite system.
+    (
+        StatusCode::FORBIDDEN,
+        Json(serde_json::json!({
+            "error": "Registration is disabled. Admin credentials are configured via environment variables."
+        })),
+    )
+        .into_response()
 }
 
 // ===========================================================================
@@ -219,6 +233,12 @@ async fn register(
 #[derive(Debug, Deserialize)]
 struct ListQuery {
     limit: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TaskListQuery {
+    limit: Option<i64>,
+    status: Option<String>,
 }
 
 async fn list_conversations(
@@ -320,13 +340,23 @@ async fn add_message(
 
 async fn list_tasks(
     State(state): State<AppState>,
-    Query(query): Query<ListQuery>,
+    Query(query): Query<TaskListQuery>,
 ) -> impl IntoResponse {
     let limit = query.limit.unwrap_or(50);
-    // List all recent tasks (using "queued" as default, but list all)
-    match queries::list_tasks_by_status(state.db.pool(), "queued", limit).await {
-        Ok(tasks) => Json(serde_json::json!({"tasks": tasks})).into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"error": e.to_string()}))).into_response(),
+    match query.status {
+        Some(status) => {
+            match queries::list_tasks_by_status(state.db.pool(), &status, limit).await {
+                Ok(tasks) => Json(serde_json::json!({"tasks": tasks})).into_response(),
+                Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"error": e.to_string()}))).into_response(),
+            }
+        }
+        None => {
+            // No status filter — list all tasks
+            match queries::list_tasks(state.db.pool(), limit).await {
+                Ok(tasks) => Json(serde_json::json!({"tasks": tasks})).into_response(),
+                Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"error": e.to_string()}))).into_response(),
+            }
+        }
     }
 }
 
@@ -438,13 +468,9 @@ async fn get_agent(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> impl IntoResponse {
-    match queries::list_agents(state.db.pool()).await {
-        Ok(agents) => {
-            match agents.into_iter().find(|a| a.id == id) {
-                Some(agent) => Json(serde_json::json!(agent)).into_response(),
-                None => (StatusCode::NOT_FOUND, Json(serde_json::json!({"error": "Not found"}))).into_response(),
-            }
-        }
+    match queries::get_agent(state.db.pool(), &id).await {
+        Ok(Some(agent)) => Json(serde_json::json!(agent)).into_response(),
+        Ok(None) => (StatusCode::NOT_FOUND, Json(serde_json::json!({"error": "Not found"}))).into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"error": e.to_string()}))).into_response(),
     }
 }
@@ -1045,4 +1071,44 @@ fn parse_micro_agent_type(s: &str) -> MicroAgentType {
         "memorypruner" | "memory_pruner" => MicroAgentType::MemoryPruner,
         _ => MicroAgentType::Custom,
     }
+}
+
+// ===========================================================================
+// Password Hashing Helpers
+// ===========================================================================
+
+/// Hash a password using SHA-256 with a salt.
+/// For production, replace with Argon2 (requires argon2 crate).
+/// This uses a simple but effective approach: SHA-256(salt || password).
+pub fn hash_password(password: &str, salt: &str) -> String {
+    use sha2::{Sha256, Digest};
+    let mut hasher = Sha256::new();
+    hasher.update(salt.as_bytes());
+    hasher.update(password.as_bytes());
+    hex::encode(hasher.finalize())
+}
+
+/// Verify a password against a stored hash.
+/// The admin_password_hash is stored as "salt:hash" format.
+/// Note: For production, use Argon2 with constant-time comparison (subtle crate).
+fn verify_password(password: &str, stored_hash: &str) -> bool {
+    let parts: Vec<&str> = stored_hash.splitn(2, ':').collect();
+    if parts.len() != 2 {
+        tracing::error!("Invalid password hash format — expected salt:hash");
+        return false;
+    }
+    let salt = parts[0];
+    let expected_hash = parts[1];
+    let computed = hash_password(password, salt);
+    // Compare hashes byte-by-byte in constant time
+    let computed_bytes = hex::decode(&computed).unwrap_or_default();
+    let expected_bytes = hex::decode(expected_hash).unwrap_or_default();
+    if computed_bytes.len() != expected_bytes.len() {
+        return false;
+    }
+    let mut result = 0u8;
+    for (a, b) in computed_bytes.iter().zip(expected_bytes.iter()) {
+        result |= a ^ b;
+    }
+    result == 0
 }

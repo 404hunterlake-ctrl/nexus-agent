@@ -29,6 +29,7 @@ parking_lot = "0.12"
 thiserror = "1"
 async-trait = "0.1"
 rand = "0.8"
+sha2 = "0.10"
 
 [profile.release]
 opt-level = 3

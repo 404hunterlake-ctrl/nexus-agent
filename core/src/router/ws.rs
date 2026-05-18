@@ -43,6 +43,13 @@ impl WsState {
         };
         let _ = self.broadcast_tx.send(msg);
     }
+
+    /// Broadcast an incoming NexusMessage from a WebSocket client to all other clients.
+    /// This routes the message so other parts of the system can handle it.
+    pub fn broadcast_incoming(&self, msg: &NexusMessage) {
+        let payload = serde_json::to_value(msg).unwrap_or(serde_json::json!({}));
+        self.broadcast(&format!("ws_incoming_{}", msg.msg_type.to_string().to_lowercase()), payload);
+    }
 }
 
 /// Handle a WebSocket upgrade request.
@@ -78,6 +85,7 @@ async fn handle_socket(socket: WebSocket, state: WsState) {
     });
 
     // Handle incoming messages from the client
+    let recv_state = state.clone();
     let recv_task = tokio::spawn(async move {
         while let Some(msg) = receiver.next().await {
             match msg {
@@ -91,7 +99,8 @@ async fn handle_socket(socket: WebSocket, state: WsState) {
                                 msg_type = ?nexus_msg.msg_type,
                                 "Received WebSocket message"
                             );
-                            // Process the message (could route to IPC, etc.)
+                            // Broadcast the incoming message to other parts of the system
+                            recv_state.broadcast_incoming(&nexus_msg);
                         }
                         Err(e) => {
                             tracing::warn!(error = %e, "Failed to parse WebSocket message as NexusMessage");
@@ -117,6 +126,8 @@ async fn handle_socket(socket: WebSocket, state: WsState) {
                                 source = %nexus_msg.source,
                                 "Received binary WebSocket message"
                             );
+                            // Broadcast the incoming binary message to other parts of the system
+                            recv_state.broadcast_incoming(&nexus_msg);
                         }
                         Err(e) => {
                             tracing::warn!(error = %e, "Failed to decode binary WebSocket message");

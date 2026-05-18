@@ -132,6 +132,19 @@ pub async fn initialize_state(config: &AppConfig) -> Result<AppState, Box<dyn st
         jwt_secret: config.jwt.secret.clone(),
         jwt_issuer: config.jwt.issuer.clone(),
         jwt_expiration_secs: config.jwt.expiration_secs,
+        admin_username: std::env::var("NEXUS_ADMIN_USERNAME")
+            .unwrap_or_else(|_| "admin".to_string()),
+        admin_password_hash: {
+            let password = std::env::var("NEXUS_ADMIN_PASSWORD")
+                .unwrap_or_else(|_| {
+                    eprintln!("WARNING: NEXUS_ADMIN_PASSWORD not set. Using insecure default.");
+                    eprintln!("       Set NEXUS_ADMIN_PASSWORD for proper authentication.");
+                    "changeme".to_string()
+                });
+            // Generate a random salt and hash the password
+            let salt = uuid::Uuid::new_v4().to_string();
+            format!("{}:{}", salt, crate::router::api::hash_password(&password, &salt))
+        },
     })
 }
 
@@ -139,9 +152,6 @@ pub async fn initialize_state(config: &AppConfig) -> Result<AppState, Box<dyn st
 pub async fn start(config: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
     let bind_addr = config.bind_addr();
     let state = initialize_state(&config).await?;
-
-    // Seed micro agents
-    let _ = state.micro_factory.seed_builtin_agents().await;
 
     let app = build_app(state, &config);
 

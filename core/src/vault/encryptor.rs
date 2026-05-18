@@ -120,16 +120,13 @@ impl VaultEncryptor {
         hex::encode(key)
     }
 
-    /// Hash a value for fingerprinting using a simple XOR-based approach.
-    /// For production, replace with proper SHA-256 (requires sha2 crate).
+    /// Hash a value for fingerprinting using SHA-256.
+    /// Produces a deterministic, cryptographically secure one-way hash.
     pub fn hash_for_fingerprint(value: &str) -> String {
-        // Simple deterministic hash for fingerprinting
-        let mut result = [0u8; 32];
-        let bytes = value.as_bytes();
-        for (i, &b) in bytes.iter().cycle().take(256).enumerate() {
-            result[i % 32] ^= b.wrapping_add(i as u8);
-        }
-        hex::encode(result)
+        use sha2::{Sha256, Digest};
+        let mut hasher = Sha256::new();
+        hasher.update(value.as_bytes());
+        hex::encode(hasher.finalize())
     }
 }
 

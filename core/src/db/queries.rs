@@ -220,6 +220,18 @@ pub async fn list_tasks_by_status(
     .await
 }
 
+pub async fn list_tasks(
+    pool: &SqlitePool,
+    limit: i64,
+) -> Result<Vec<TaskRow>, sqlx::Error> {
+    sqlx::query_as::<_, TaskRow>(
+        "SELECT * FROM tasks ORDER BY created_at DESC LIMIT ?"
+    )
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+}
+
 // ---------------------------------------------------------------------------
 // Agent Queries
 // ---------------------------------------------------------------------------
@@ -274,6 +286,13 @@ pub async fn update_agent_status(
 pub async fn list_agents(pool: &SqlitePool) -> Result<Vec<AgentRow>, sqlx::Error> {
     sqlx::query_as::<_, AgentRow>("SELECT * FROM agents ORDER BY created_at ASC")
         .fetch_all(pool)
+        .await
+}
+
+pub async fn get_agent(pool: &SqlitePool, id: &str) -> Result<Option<AgentRow>, sqlx::Error> {
+    sqlx::query_as::<_, AgentRow>("SELECT * FROM agents WHERE id = ?")
+        .bind(id)
+        .fetch_optional(pool)
         .await
 }
 

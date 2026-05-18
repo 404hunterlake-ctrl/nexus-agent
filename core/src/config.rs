@@ -38,7 +38,7 @@ pub struct DatabaseConfig {
 
 #[derive(Debug, Clone)]
 pub struct VaultConfig {
-    /// Master encryption key (32 bytes, hex-encoded). If empty, one is generated.
+    /// Master encryption key (32 bytes, hex-encoded). REQUIRED — panics if not set.
     pub encryption_key_hex: String,
     /// Whether to auto-detect API keys in inputs
     pub auto_detect_keys: bool,
@@ -108,15 +108,28 @@ impl AppConfig {
             },
             vault: VaultConfig {
                 encryption_key_hex: env::var("NEXUS_VAULT_KEY")
-                    .unwrap_or_else(|_| Self::generate_default_key()),
+                    .unwrap_or_else(|_| {
+                        eprintln!("FATAL: NEXUS_VAULT_KEY environment variable is not set.");
+                        eprintln!("       The vault key is required to encrypt/decrypt stored secrets.");
+                        eprintln!("       Without a persistent key, encrypted data becomes unreadable after restart.");
+                        eprintln!("       Generate one with: openssl rand -hex 32");
+                        panic!("NEXUS_VAULT_KEY must be set. Generate with: openssl rand -hex 32");
+                    }),
                 auto_detect_keys: env::var("NEXUS_VAULT_AUTO_DETECT")
                     .ok()
                     .map(|v| v == "true" || v == "1")
                     .unwrap_or(true),
             },
             jwt: JwtConfig {
+                // NEXUS_JWT_SECRET is REQUIRED for production.
+                // Using a hardcoded default is a critical security vulnerability.
                 secret: env::var("NEXUS_JWT_SECRET")
-                    .unwrap_or_else(|_| "nexus-default-jwt-secret-change-me".to_string()),
+                    .unwrap_or_else(|_| {
+                        eprintln!("FATAL: NEXUS_JWT_SECRET environment variable is not set.");
+                        eprintln!("       A JWT secret is required to sign authentication tokens.");
+                        eprintln!("       Generate one with: openssl rand -hex 32");
+                        panic!("NEXUS_JWT_SECRET must be set for production. Generate with: openssl rand -hex 32");
+                    }),
                 expiration_secs: env::var("NEXUS_JWT_EXPIRY")
                     .ok()
                     .and_then(|v| v.parse().ok())
@@ -159,15 +172,6 @@ impl AppConfig {
                     .unwrap_or(true),
             },
         }
-    }
-
-    /// Generate a default 32-byte hex key for vault encryption.
-    /// In production, this MUST be set via NEXUS_VAULT_KEY environment variable.
-    fn generate_default_key() -> String {
-        use rand::Rng;
-        let mut rng = rand::thread_rng();
-        let key: [u8; 32] = rng.gen();
-        hex::encode(key)
     }
 
     /// Parse the vault encryption key from hex into raw bytes.
